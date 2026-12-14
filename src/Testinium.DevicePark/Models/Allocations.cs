@@ -66,6 +66,9 @@ public sealed class DeviceAllocationRequest
     [DataMember(Name = "devicePoolId", EmitDefaultValue = false)]
     private string? DevicePoolIdValue { get; set; }
 
+    [DataMember(Name = "reservationCode", EmitDefaultValue = false)]
+    private string? ReservationCodeValue { get; set; }
+
     [DataMember(Name = "priority")]
     private int PriorityValue { get; set; } = 3;
 
@@ -83,6 +86,8 @@ public sealed class DeviceAllocationRequest
     public string? PlatformVersion => PlatformVersionValue;
 
     public string? DevicePoolId => DevicePoolIdValue;
+
+    public string? ReservationCode => ReservationCodeValue;
 
     public int Priority => PriorityValue;
 
@@ -129,6 +134,12 @@ public sealed class DeviceAllocationRequest
             return this;
         }
 
+        public Builder ReservationCode(string reservationCode)
+        {
+            _request.ReservationCodeValue = reservationCode;
+            return this;
+        }
+
         public Builder Priority(int priority)
         {
             if (priority < 1 || priority > 5)
@@ -154,6 +165,7 @@ public sealed class DeviceAllocationRequest
             PlatformValue = _request.PlatformValue,
             PlatformVersionValue = _request.PlatformVersionValue,
             DevicePoolIdValue = _request.DevicePoolIdValue,
+            ReservationCodeValue = _request.ReservationCodeValue,
             PriorityValue = _request.PriorityValue,
             RemoveAppsValue = _request.RemoveAppsValue
         };

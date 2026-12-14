@@ -125,6 +125,8 @@ internal static class Query
         null => null,
         bool flag => flag ? "true" : "false",
         string text => text,
+        DateTimeOffset timestamp => Timestamps.Iso8601(timestamp),
+        DateTime timestamp => Timestamps.Iso8601(timestamp),
         IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture),
         _ => value.ToString()
     };
