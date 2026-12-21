@@ -31,6 +31,21 @@ public sealed class Pool
 
     [DataMember(Name = "isDefault")]
     public bool? IsDefault { get; private set; }
+
+    [DataMember(Name = "reservationEnabled")]
+    public bool? ReservationEnabled { get; private set; }
+}
+
+[DataContract]
+public sealed class PoolSettings
+{
+    internal PoolSettings(bool? reservationEnabled)
+    {
+        ReservationEnabled = reservationEnabled;
+    }
+
+    [DataMember(Name = "reservationEnabled")]
+    public bool? ReservationEnabled { get; private set; }
 }
 
 [DataContract]

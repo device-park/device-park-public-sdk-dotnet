@@ -99,6 +99,31 @@ public sealed class PoolsApi
             .ConfigureAwait(false);
     }
 
+    public async Task<PoolSettings> SettingsAsync(string poolId, CancellationToken cancellationToken = default)
+    {
+        EnsurePoolId(poolId);
+
+        var response = await _httpClient
+            .GetAsync(SettingsPath(poolId), cancellationToken: cancellationToken)
+            .ConfigureAwait(false);
+
+        return JsonMapper.FromJson<PoolSettings>(response);
+    }
+
+    public async Task<PoolSettings> SetReservationEnabledAsync(
+        string poolId,
+        bool enabled,
+        CancellationToken cancellationToken = default)
+    {
+        EnsurePoolId(poolId);
+
+        var response = await _httpClient
+            .PutAsync(SettingsPath(poolId), JsonMapper.ToJson(new PoolSettings(enabled)), cancellationToken: cancellationToken)
+            .ConfigureAwait(false);
+
+        return JsonMapper.FromJson<PoolSettings>(response);
+    }
+
     public async Task<IReadOnlyList<string>> AddDevicesAsync(
         string poolId,
         IReadOnlyList<string> serials,
@@ -133,6 +158,9 @@ public sealed class PoolsApi
 
         return JsonMapper.FromJson<List<string>>(response);
     }
+
+    private static string SettingsPath(string poolId) =>
+        PoolsPath + "/" + Uri.EscapeDataString(poolId) + "/settings";
 
     private static List<KeyValuePair<string, object?>> SerialsQuery(IReadOnlyList<string> serials) =>
         new List<KeyValuePair<string, object?>>

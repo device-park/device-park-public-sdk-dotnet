@@ -11,7 +11,7 @@ using Testinium.DevicePark.Errors;
 
 namespace Testinium.DevicePark.Internal;
 
-// DP-PARITY:JAVA-DEAD  Java DeviceParkHttpClient'ta put(), postMultipart() ve postBytes() metotlari var;
+// DP-PARITY:JAVA-DEAD  Java DeviceParkHttpClient'ta postMultipart() ve postBytes() metotlari var;
 // DP-PARITY:JAVA-DEAD  hicbir API servisi bunlari cagirmiyor. Tasinmadilar.
 internal sealed class DeviceParkHttpClient : IDisposable
 {
@@ -75,6 +75,22 @@ internal sealed class DeviceParkHttpClient : IDisposable
             allowRetry: true,
             cancellationToken);
 
+    internal Task<string> PutAsync(
+        string path,
+        string? jsonBody = null,
+        IEnumerable<KeyValuePair<string, object?>>? query = null,
+        IReadOnlyDictionary<string, string>? headers = null,
+        CancellationToken cancellationToken = default) =>
+        SendForStringAsync(
+            () => CreateRequest(
+                HttpMethod.Put,
+                path,
+                query,
+                headers,
+                jsonBody is null ? null : new StringContent(jsonBody, Encoding.UTF8, "application/json")),
+            allowRetry: true,
+            cancellationToken);
+
     internal Task<string> DeleteAsync(
         string path,
         IEnumerable<KeyValuePair<string, object?>>? query = null,
@@ -109,6 +125,31 @@ internal sealed class DeviceParkHttpClient : IDisposable
             .ConfigureAwait(false);
 
         return await response.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
+    }
+
+    // The caller owns the returned stream; disposing it releases the HTTP response.
+    internal async Task<Stream> OpenStreamAsync(
+        string path,
+        IReadOnlyDictionary<string, string>? headers = null,
+        CancellationToken cancellationToken = default)
+    {
+        var response = await SendAsync(
+                () => CreateRequest(HttpMethod.Get, path, query: null, headers, content: null),
+                allowRetry: true,
+                cancellationToken,
+                HttpCompletionOption.ResponseHeadersRead)
+            .ConfigureAwait(false);
+
+        try
+        {
+            var body = await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
+            return new ResponseStream(body, response);
+        }
+        catch
+        {
+            response.Dispose();
+            throw;
+        }
     }
 
     // Returns the current OAuth access token, refreshing it when it is missing or near expiry.
@@ -179,16 +220,17 @@ internal sealed class DeviceParkHttpClient : IDisposable
     private async Task<HttpResponseMessage> SendAsync(
         Func<HttpRequestMessage> requestFactory,
         bool allowRetry,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        HttpCompletionOption completionOption = HttpCompletionOption.ResponseContentRead)
     {
-        var response = await SendOnceAsync(requestFactory(), cancellationToken).ConfigureAwait(false);
+        var response = await SendOnceAsync(requestFactory(), completionOption, cancellationToken).ConfigureAwait(false);
 
         // DP-PARITY:JAVA-ONLY  Node SDK'da 401 sonrasi token yenileme ve tek seferlik tekrar deneme yok.
         if (response.StatusCode == HttpStatusCode.Unauthorized && allowRetry)
         {
             response.Dispose();
             InvalidateCachedToken();
-            response = await SendOnceAsync(requestFactory(), cancellationToken).ConfigureAwait(false);
+            response = await SendOnceAsync(requestFactory(), completionOption, cancellationToken).ConfigureAwait(false);
         }
 
         if (response.IsSuccessStatusCode)
@@ -205,12 +247,13 @@ internal sealed class DeviceParkHttpClient : IDisposable
 
     private async Task<HttpResponseMessage> SendOnceAsync(
         HttpRequestMessage request,
+        HttpCompletionOption completionOption,
         CancellationToken cancellationToken)
     {
         var token = await GetValidAccessTokenAsync(cancellationToken).ConfigureAwait(false);
         request.Headers.TryAddWithoutValidation("Authorization", token.AuthorizationHeader);
 
-        return await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        return await _httpClient.SendAsync(request, completionOption, cancellationToken).ConfigureAwait(false);
     }
 
     private void InvalidateCachedToken() => _cachedToken = null;
