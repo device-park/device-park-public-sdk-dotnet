@@ -48,6 +48,29 @@ public sealed class DevicesApi
         return JsonMapper.FromJson<Device>(response);
     }
 
+    // Returns a one-time URL carrying a single-use ticket for a private device assigned to the caller.
+    // Each call creates a new ticket, so a returned URL must not be reused and must not be logged.
+    public async Task<string> StreamTicketUrlAsync(string serial, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(serial))
+        {
+            throw new DeviceParkConfigException("serial cannot be empty");
+        }
+
+        var response = await _httpClient
+            .PostAsync(DevicesPath + "/" + Uri.EscapeDataString(serial) + "/stream-ticket", cancellationToken: cancellationToken)
+            .ConfigureAwait(false);
+
+        var streamUrl = JsonMapper.FromJson<StreamUrl>(response);
+
+        if (string.IsNullOrWhiteSpace(streamUrl.Url))
+        {
+            throw new DeviceParkException("stream ticket URL is empty");
+        }
+
+        return streamUrl.Url!;
+    }
+
     // DP-PARITY:JAVA-ONLY  Node SDK'da cihaz tarafinda default-pool kisayolu yok; Node bunu pools().listByDefaultPool ile cozuyor.
     public async Task<PageDto<Device>> ListByDefaultPoolAsync(
         ListDevicesRequest? request = null,

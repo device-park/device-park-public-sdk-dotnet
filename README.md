@@ -10,14 +10,15 @@ The SDK provides typed clients for discovering devices, selecting device pools, 
 
 - List devices, retrieve device details and inspect installed applications.
 - List, create and delete device pools; resolve the default pool and manage device membership.
+- Read pool settings and enable or disable reservation on a pool.
 - Reserve a device by serial, pool or matching criteria.
 - Optionally remove non-default applications before device allocation.
 - Inspect active and queued allocations.
 - Reserve a device for a future time window and allocate it with the reservation code.
 - Start multiple sequential sessions from the same active allocation.
 - Stop sessions and collect Appium logs or screen recordings.
-- Resolve a WebSocket URL for watching the device screen of an active session.
-- Upload, list and delete APK or IPA artifacts.
+- Resolve a WebSocket URL for watching the device screen of an active session or a private device.
+- Upload, list, download and delete APK or IPA artifacts.
 - Enable image injection for supported application-upload workflows.
 - Authenticate with OAuth2 client credentials and renew access tokens automatically.
 
@@ -203,12 +204,12 @@ after the final session.
 
 | Service | Purpose | Main methods |
 |---|---|---|
-| `client.Devices` | Discover devices and installed applications | `ListAsync`, `GetAsync`, `AppsAsync`, `ListByDefaultPoolAsync` |
-| `client.Pools` | Discover and manage device pools | `ListAsync`, `GetDefaultPoolAsync`, `ListByDefaultPoolAsync`, `CreateAsync`, `DeleteAsync`, `AddDevicesAsync`, `RemoveDevicesAsync` |
+| `client.Devices` | Discover devices and installed applications | `ListAsync`, `GetAsync`, `AppsAsync`, `ListByDefaultPoolAsync`, `StreamTicketUrlAsync` |
+| `client.Pools` | Discover and manage device pools | `ListAsync`, `GetDefaultPoolAsync`, `ListByDefaultPoolAsync`, `CreateAsync`, `DeleteAsync`, `AddDevicesAsync`, `RemoveDevicesAsync`, `SettingsAsync`, `SetReservationEnabledAsync` |
 | `client.Allocations` | Reserve and release devices | `CreateAsync`, `ListAsync`, `DeleteAsync` |
 | `client.Reservations` | Hold a device for a future time window | `CreateAsync`, `ListAsync`, `ListBySerialAsync`, `ListByCodeAsync`, `CancelAsync` |
 | `client.Sessions` | Manage test sessions and artifacts | `StartAsync`, `ListAsync`, `StopAsync`, `LogsAsync`, `ScreenRecordsAsync`, `StreamTicketUrlAsync`, `StreamUrlAsync` |
-| `client.Applications` | Manage APK and IPA artifacts | `UploadAsync`, `ListAsync`, `DeleteAsync` |
+| `client.Applications` | Manage APK and IPA artifacts | `UploadAsync`, `ListAsync`, `DownloadAsync`, `DeleteAsync` |
 
 All service methods are asynchronous and accept an optional `CancellationToken`.
 
@@ -244,6 +245,14 @@ var pool = await client.Pools.CreateAsync(
 await client.Pools.AddDevicesAsync(pool.Id!, new[] { "SERIAL-1", "SERIAL-2" });
 await client.Pools.RemoveDevicesAsync(pool.Id!, new[] { "SERIAL-1" });
 await client.Pools.DeleteAsync(pool.Id!);
+```
+
+Reservation can be switched per pool. `Pool.ReservationEnabled` and `PoolSettings.ReservationEnabled`
+are null when the service omits the field.
+
+```csharp
+var settings = await client.Pools.SettingsAsync(pool.Id!);
+await client.Pools.SetReservationEnabledAsync(pool.Id!, true);
 ```
 
 ### Installed applications on a device
@@ -348,7 +357,15 @@ var streamUrl = await client.Sessions.StreamTicketUrlAsync(sessionId);
 parameter instead of a ticket. It stays available for existing integrations; new ones should use
 `StreamTicketUrlAsync`.
 
-Both URLs carry a credential. Never log them and never place them in a bug report or a screenshot.
+A private device assigned to the caller can be watched without a session:
+
+```csharp
+var deviceStreamUrl = await client.Devices.StreamTicketUrlAsync(serial);
+```
+
+The same single-use rules apply. The device must not be marked public.
+
+All of these URLs carry a credential. Never log them and never place them in a bug report or a screenshot.
 
 ### Upload an application
 
@@ -365,6 +382,14 @@ gadget injection:
 ```csharp
 var application = await client.Applications.UploadAsync(
     apk, "mobile-app.apk", "1.0.0", imageInjection: true);
+```
+
+Download an application owned by the client by its `FileKey`. Dispose the returned stream:
+
+```csharp
+using var download = await client.Applications.DownloadAsync(application.FileKey!);
+using var target = File.Create("mobile-app.apk");
+await download.CopyToAsync(target);
 ```
 
 Use `FileKey` as the stable application identifier. A returned `DownloadUrl` can be temporary or null.
