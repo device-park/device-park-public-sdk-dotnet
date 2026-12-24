@@ -85,4 +85,19 @@ public sealed class ApplicationApi
             .DeleteAsync(ApplicationPath + "/" + Uri.EscapeDataString(fileKey), cancellationToken: cancellationToken)
             .ConfigureAwait(false);
     }
+
+    // The caller owns the returned stream and must dispose it.
+    public async Task<Stream> DownloadAsync(string fileKey, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(fileKey))
+        {
+            throw new DeviceParkConfigException("fileKey cannot be empty");
+        }
+
+        var headers = new Dictionary<string, string> { ["Accept"] = "application/octet-stream" };
+
+        return await _httpClient
+            .OpenStreamAsync(ApplicationPath + "/" + Uri.EscapeDataString(fileKey), headers, cancellationToken)
+            .ConfigureAwait(false);
+    }
 }

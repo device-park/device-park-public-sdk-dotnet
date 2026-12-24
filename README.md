@@ -10,13 +10,15 @@ The SDK provides typed clients for discovering devices, selecting device pools, 
 
 - List devices, retrieve device details and inspect installed applications.
 - List, create and delete device pools; resolve the default pool and manage device membership.
+- Read pool settings and enable or disable reservation on a pool.
 - Reserve a device by serial, pool or matching criteria.
 - Optionally remove non-default applications before device allocation.
 - Inspect active and queued allocations.
+- Reserve a device for a future time window and allocate it with the reservation code.
 - Start multiple sequential sessions from the same active allocation.
 - Stop sessions and collect Appium logs or screen recordings.
-- Resolve a WebSocket URL for watching the device screen of an active session.
-- Upload, list and delete APK or IPA artifacts.
+- Resolve a WebSocket URL for watching the device screen of an active session or a private device.
+- Upload, list, download and delete APK or IPA artifacts.
 - Enable image injection for supported application-upload workflows.
 - Authenticate with OAuth2 client credentials and renew access tokens automatically.
 
@@ -202,11 +204,12 @@ after the final session.
 
 | Service | Purpose | Main methods |
 |---|---|---|
-| `client.Devices` | Discover devices and installed applications | `ListAsync`, `GetAsync`, `AppsAsync`, `ListByDefaultPoolAsync` |
-| `client.Pools` | Discover and manage device pools | `ListAsync`, `GetDefaultPoolAsync`, `ListByDefaultPoolAsync`, `CreateAsync`, `DeleteAsync`, `AddDevicesAsync`, `RemoveDevicesAsync` |
+| `client.Devices` | Discover devices and installed applications | `ListAsync`, `GetAsync`, `AppsAsync`, `ListByDefaultPoolAsync`, `StreamTicketUrlAsync` |
+| `client.Pools` | Discover and manage device pools | `ListAsync`, `GetDefaultPoolAsync`, `ListByDefaultPoolAsync`, `CreateAsync`, `DeleteAsync`, `AddDevicesAsync`, `RemoveDevicesAsync`, `SettingsAsync`, `SetReservationEnabledAsync` |
 | `client.Allocations` | Reserve and release devices | `CreateAsync`, `ListAsync`, `DeleteAsync` |
+| `client.Reservations` | Hold a device for a future time window | `CreateAsync`, `ListAsync`, `ListBySerialAsync`, `ListByCodeAsync`, `CancelAsync` |
 | `client.Sessions` | Manage test sessions and artifacts | `StartAsync`, `ListAsync`, `StopAsync`, `LogsAsync`, `ScreenRecordsAsync`, `StreamTicketUrlAsync`, `StreamUrlAsync` |
-| `client.Applications` | Manage APK and IPA artifacts | `UploadAsync`, `ListAsync`, `DeleteAsync` |
+| `client.Applications` | Manage APK and IPA artifacts | `UploadAsync`, `ListAsync`, `DownloadAsync`, `DeleteAsync` |
 
 All service methods are asynchronous and accept an optional `CancellationToken`.
 
@@ -244,6 +247,14 @@ await client.Pools.RemoveDevicesAsync(pool.Id!, new[] { "SERIAL-1" });
 await client.Pools.DeleteAsync(pool.Id!);
 ```
 
+Reservation can be switched per pool. `Pool.ReservationEnabled` and `PoolSettings.ReservationEnabled`
+are null when the service omits the field.
+
+```csharp
+var settings = await client.Pools.SettingsAsync(pool.Id!);
+await client.Pools.SetReservationEnabledAsync(pool.Id!, true);
+```
+
 ### Installed applications on a device
 
 ```csharp
@@ -263,6 +274,76 @@ var request = new DeviceAllocationRequest.Builder()
     .Build();
 ```
 
+### Reservations
+
+A reservation holds a device for your client during a future time window. While the window is
+active, the device can only be allocated with the reservation's code.
+
+> Reservations belong to the API client, not to an end user. If one client serves several users,
+> keep the owner of each `ReservationCode` in your own application.
+
+```csharp
+var startsAt = new DateTimeOffset(2026, 12, 3, 10, 0, 0, TimeSpan.Zero);
+
+var reservation = await client.Reservations.CreateAsync(new DeviceReservationRequest.Builder()
+    .DeviceSerial("R58M123ABC")
+    .DevicePoolId("your-pool-id") // optional
+    .StartsAt(startsAt)
+    .EndsAt(startsAt.AddHours(1))
+    .Build());
+
+var reservationCode = reservation.ReservationCode!;
+```
+
+`StartsAt` and `EndsAt` are sent in ISO-8601 UTC, whatever offset the `DateTimeOffset` carries.
+The server rejects the request when:
+
+- `StartsAt` is in the past, is not before `EndsAt`, or `EndsAt` is more than 10 days ahead
+- the duration exceeds the pool's max allocation duration (2 hours when no pool is given)
+- reservations are not enabled for your client on the device
+- the time range overlaps another scheduled reservation of the device
+- the device is busy and `StartsAt` is earlier than the end of its current allocation
+
+`ListAsync` returns only your client's reservations. Filters: `SERIAL`, `RESERVATION_CODE`,
+`STATUS`, `USAGE`, `STARTS_AT`, `ENDS_AT`. The server sorts by `ID` only. `STARTS_AT` and `ENDS_AT`
+take a `DateTimeOffset` (or `DateTime`), sent in ISO-8601 UTC, and are used with `GREATER_THAN` or
+`LESS_THAN`. Reservations that overlap `[from, to)` are `STARTS_AT LESS_THAN to` and
+`ENDS_AT GREATER_THAN from`.
+
+```csharp
+var scheduled = await client.Reservations.ListAsync(new ReservationSearchRequest.Builder()
+    .AddFilter(ReservationFilter.SERIAL, "R58M123ABC", SearchOperation.EQUAL)
+    .AddFilter(ReservationFilter.STATUS, ReservationStatus.SCHEDULED, SearchOperation.EQUAL)
+    .AddFilter(ReservationFilter.ENDS_AT, DateTimeOffset.UtcNow, SearchOperation.GREATER_THAN)
+    .Build());
+
+var byDevice = await client.Reservations.ListBySerialAsync("R58M123ABC");
+var byCode = await client.Reservations.ListByCodeAsync(reservationCode);
+```
+
+`ListBySerialAsync` and `ListByCodeAsync` return the first page (default size `20`, newest first).
+`Status` and `Usage` read as `UNKNOWN` when the server sends a value this SDK version does not know.
+
+Cancel a `SCHEDULED` reservation that is no longer needed; the device is no longer blocked for that
+range:
+
+```csharp
+await client.Reservations.CancelAsync(reservationCode);
+```
+
+Once the window has started, send the code with the allocation request:
+
+```csharp
+var allocation = await client.Allocations.CreateAsync(new DeviceAllocationRequest.Builder()
+    .Serial("R58M123ABC")
+    .DevicePoolId("your-pool-id")
+    .ReservationCode(reservationCode)
+    .Build());
+```
+
+Allocations on a device end at least 5 minutes before its next reservation starts, and no new
+allocation is accepted when the next reservation starts within 5 minutes.
+
 ### Watch the device screen
 
 `StreamTicketUrlAsync` returns a `wss` URL carrying a single-use ticket. Each call mints a new
@@ -276,7 +357,15 @@ var streamUrl = await client.Sessions.StreamTicketUrlAsync(sessionId);
 parameter instead of a ticket. It stays available for existing integrations; new ones should use
 `StreamTicketUrlAsync`.
 
-Both URLs carry a credential. Never log them and never place them in a bug report or a screenshot.
+A private device assigned to the caller can be watched without a session:
+
+```csharp
+var deviceStreamUrl = await client.Devices.StreamTicketUrlAsync(serial);
+```
+
+The same single-use rules apply. The device must not be marked public.
+
+All of these URLs carry a credential. Never log them and never place them in a bug report or a screenshot.
 
 ### Upload an application
 
@@ -293,6 +382,14 @@ gadget injection:
 ```csharp
 var application = await client.Applications.UploadAsync(
     apk, "mobile-app.apk", "1.0.0", imageInjection: true);
+```
+
+Download an application owned by the client by its `FileKey`. Dispose the returned stream:
+
+```csharp
+using var download = await client.Applications.DownloadAsync(application.FileKey!);
+using var target = File.Create("mobile-app.apk");
+await download.CopyToAsync(target);
 ```
 
 Use `FileKey` as the stable application identifier. A returned `DownloadUrl` can be temporary or null.
